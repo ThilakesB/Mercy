@@ -148,7 +148,7 @@ export default function Lawyers() {
   const handleSaveAdd = (e: React.FormEvent) => {
     e.preventDefault()
     if (!formData.name.trim() || !formData.barNumber.trim()) {
-      toast('Please enter advocate name and bar enrolment number', 'error')
+      toast('Please enter advocate name and bar enrolment number', 'bad')
       return
     }
 
@@ -175,7 +175,7 @@ export default function Lawyers() {
     e.preventDefault()
     if (!editingLawyer) return
     if (!formData.name.trim() || !formData.barNumber.trim()) {
-      toast('Please enter advocate name and bar enrolment number', 'error')
+      toast('Please enter advocate name and bar enrolment number', 'bad')
       return
     }
 
@@ -223,7 +223,7 @@ export default function Lawyers() {
         'ok'
       )
     } catch (e) {
-      toast('Failed to query eCourts Advocate API', 'error')
+      toast('Failed to query eCourts Advocate API', 'bad')
     } finally {
       setIsSearchingEcourt(false)
     }
@@ -233,7 +233,7 @@ export default function Lawyers() {
     // Check if already in store
     const exists = judicialStore.getLawyer(adv.barNumber)
     if (exists) {
-      toast(`Advocate ${adv.name} (${adv.barNumber}) already enrolled on this Bench`, 'error')
+      toast(`Advocate ${adv.name} (${adv.barNumber}) already enrolled on this Bench`, 'bad')
       return
     }
 

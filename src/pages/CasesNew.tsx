@@ -122,13 +122,6 @@ export default function CasesNew() {
   // Evidence & FIR (Preserved)
   const [firNo, setFirNo] = useState("29/2026")
   const [firDate, setFirDate] = useState("2026-03-14")
-  const [weaponType, setWeaponType] = useState(
-    "Country-made .32 bore pistol with defaced serial number",
-  )
-  const [initialEvidence, setInitialEvidence] = useState(
-    "Ballistic recovery memo under Sec 27 & CCTV extract",
-  )
-
   // Procedural History & Stage
   const [committalDate, setCommittalDate] = useState("2026-04-10")
   const [chargeFramingDate, setChargeFramingDate] = useState("2026-05-15")
@@ -417,13 +410,6 @@ export default function CasesNew() {
     if (acc) setPrimaryAccused(acc.name)
     if (comp) setComplainant(comp.name)
 
-    if (found.weapons && found.weapons.length > 0) {
-      setWeaponType(found.weapons[0].makeModel || found.weapons[0].type)
-    }
-    if (found.evidence && found.evidence.length > 0) {
-      setInitialEvidence(found.evidence[0].title)
-    }
-
     toast(
       `Case docket ${found.number} loaded into Final Judgment workspace.`,
       "ok",
@@ -521,34 +507,8 @@ export default function CasesNew() {
               },
             ],
           },
-          weapons: [
-            {
-              id: `wpn-${Date.now()}`,
-              type: "FIREARM",
-              makeModel: weaponType,
-              serialNumber: "DEFACED / LABORATORY TAGGED",
-              recoveryMemo: `Seizure Memo under Sec 27 prepared by ${ioName}`,
-              recoveryDate: firDate,
-              recoveryPlace: "Crime Scene / Seizure Location",
-              ballisticStatus: "ADMITTED_EX_P3",
-              notes: "Striation matched with fatal cartridge.",
-            },
-          ],
-          evidence: [
-            {
-              id: `ev-${Date.now()}`,
-              code: "EX-P-1",
-              kind: "Forensic",
-              title: initialEvidence,
-              detail: `Initial physical seizure seized by IO ${ioName} under FIR ${firNo}.`,
-              custodyOfficer: ioName,
-              date: firDate,
-              place: ioStation,
-              labStatus: "positive",
-              admission: "admitted",
-              chainHash: "9a8b7c6d5e4f3a2b1c0d",
-            },
-          ],
+          weapons: [],
+          evidence: [],
           documents: [],
           hearings: [],
           additionalDetails: `Final Judgment pronounced on ${new Date().toISOString().split("T")[0]}. Verdict: ${judgmentVerdict}.`,
@@ -572,7 +532,7 @@ export default function CasesNew() {
             ]
           : []
 
-      judicialStore.recordDecreePronouncement({
+      judicialStore.closeCaseWithAutoDocumentation({
         caseId: targetCase.id,
         judgmentText,
         punishments: punishmentList,
@@ -1142,10 +1102,6 @@ export default function CasesNew() {
                 ))}
               </div>
 
-              <div className="pt-2 border-t border-border flex items-center justify-between text-xs font-mono text-muted-foreground">
-                <span>SEIZED WEAPON: {weaponType}</span>
-                <span>CHAIN HASH: 9a8b...1c0d (VERIFIED)</span>
-              </div>
             </Card>
 
             {/* SECTION 6: WITNESSES AND FORENSIC REPORTS */}

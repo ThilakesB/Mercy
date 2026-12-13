@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import {
   FileText,
   Search,
@@ -59,7 +59,8 @@ export default function Documents() {
   const [previewDoc, setPreviewDoc] = useState<DocumentRecord | null>(null)
 
   // Add Document Modal state
-  const [isAddDocOpen, setIsAddDocOpen] = useState(false)
+  const { state } = useLocation()
+  const [isAddDocOpen, setIsAddDocOpen] = useState(state?.addDocument === true)
   const [docCaseId, setDocCaseId] = useState(cases[0]?.id || '')
   const [docTitle, setDocTitle] = useState('')
   const [docFileName, setDocFileName] = useState('')

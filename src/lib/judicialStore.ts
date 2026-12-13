@@ -4,6 +4,15 @@
 // Cloud Backup, and Criminal/Lawyer/Hearing/Punishment/Law state engine.
 // ============================================================================
 import { supabase } from './supabase'
+import { localDate } from './docket'
+
+function reportWriteError(error: unknown) {
+  console.warn('Unable to sync a local change to Supabase.', error)
+}
+
+function checkWrite({ error }: { error: unknown }) {
+  if (error) reportWriteError(error)
+}
 
 export type PunishmentType =
   | 'CAPITAL'
@@ -85,7 +94,7 @@ export interface InvestigatingOfficer {
 export interface EvidenceRecord {
   id: string
   code: string // e.g. EX-P-1
-  kind: 'Forensic' | 'Digital' | 'Ballistic' | 'Documentary' | 'Witness' | 'Circumstantial'
+  kind: 'Chemical' | 'Forensic' | 'Digital' | 'Ballistic' | 'Documentary' | 'Witness' | 'Circumstantial'
   title: string
   detail: string
   custodyOfficer: string
@@ -468,16 +477,13 @@ class JudicialStoreService {
 
   constructor() {
     this.cases = loadFromStorage(STORAGE_KEYS.CASES, INITIAL_CASES)
-    if (!this.cases || this.cases.length === 0) {
-      this.cases = [...SEED_CASES]
-    }
+
     this.criminals = loadFromStorage(STORAGE_KEYS.CRIMINALS, INITIAL_CRIMINALS)
     this.lawyers = loadFromStorage(STORAGE_KEYS.LAWYERS, INITIAL_LAWYERS)
-    this.hearings = loadFromStorage(STORAGE_KEYS.HEARINGS, INITIAL_HEARINGS)
+    this.hearings = loadFromStorage(STORAGE_KEYS.HEARINGS, this.cases.flatMap(c => c.hearings))
     this.punishments = loadFromStorage(STORAGE_KEYS.PUNISHMENTS, INITIAL_PUNISHMENTS)
     this.documents = loadFromStorage(STORAGE_KEYS.DOCUMENTS, INITIAL_DOCUMENTS)
     this.alarms = loadFromStorage(STORAGE_KEYS.ALARMS, INITIAL_ALARMS)
-    this.syncFromSupabase()
   }
 
   public async syncFromSupabase(): Promise<void> {
@@ -495,7 +501,7 @@ class JudicialStoreService {
           stage: sc.stage || 'Framing of Charges',
           status: sc.status || 'ontrack',
           filingDate: sc.filing_date || new Date().toISOString().slice(0, 10),
-          nextHearing: sc.next_hearing || '2026-10-24',
+          nextHearing: sc.next_hearing || '',
           judge: sc.judge || 'Hon. Justice R. Venkataraman',
           policeStation: sc.police_station || 'PS Crime Branch',
           fir: { no: sc.fir_no || 'N/A', date: sc.fir_date || sc.filing_date },
@@ -897,12 +903,17 @@ class JudicialStoreService {
     this.documents = []
     this.alarms = []
     this.notify()
-    if (typeof window !== 'undefined') {
-      Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k))
-    }
+
   }
 
   private notify(): void {
+    const byCase = new Map<string, HearingRecord[]>()
+    for (const hearing of this.hearings) {
+      const list = byCase.get(hearing.caseId) ?? []
+      list.push(hearing)
+      byCase.set(hearing.caseId, list)
+    }
+    for (const item of this.cases) item.hearings = byCase.get(item.id) ?? []
     saveToStorage(STORAGE_KEYS.CASES, this.cases)
     saveToStorage(STORAGE_KEYS.CRIMINALS, this.criminals)
     saveToStorage(STORAGE_KEYS.LAWYERS, this.lawyers)
@@ -976,6 +987,7 @@ class JudicialStoreService {
       id,
     }
     this.cases = [newCase, ...this.cases]
+    this.hearings.push(...newCase.hearings)
     this.notify()
 
     if (supabase) {
@@ -997,7 +1009,7 @@ class JudicialStoreService {
           fir_date: newCase.fir?.date || newCase.filingDate,
           summary: newCase.additionalDetails,
           is_closed: newCase.isClosed,
-        }).then(() => {}).catch(() => {})
+        }).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase upsert case error:', e)
       }
@@ -1038,7 +1050,7 @@ class JudicialStoreService {
           next_hearing: c.nextHearing,
           police_station: c.policeStation,
           acts: c.acts,
-        }).eq('id', caseId).then(() => {}).catch(() => {})
+        }).eq('id', caseId).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase update case error:', e)
       }
@@ -1058,7 +1070,7 @@ class JudicialStoreService {
 
     if (supabase) {
       try {
-        supabase.from('cases').delete().eq('id', caseId).then(() => {}).catch(() => {})
+        supabase.from('cases').delete().eq('id', caseId).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase delete case error:', e)
       }
@@ -1150,7 +1162,7 @@ class JudicialStoreService {
 
     if (supabase) {
       try {
-        createdPunishments.forEach((cp) => {
+        for (const cp of createdPunishments) {
           supabase.from('punishments').upsert({
             id: cp.id,
             case_id: cp.caseId,
@@ -1165,8 +1177,8 @@ class JudicialStoreService {
             pronouncement_date: cp.pronouncementDate,
             operative_text: cp.operativeText,
             decree_hash: decreeHash,
-          }).then(() => {}).catch(() => {})
-        })
+          }).then(checkWrite, reportWriteError)
+        }
 
         supabase.from('documents').upsert({
           id: decreeDoc.id,
@@ -1181,13 +1193,13 @@ class JudicialStoreService {
           kind: decreeDoc.kind,
           sha256: decreeDoc.sha256,
           ocr_excerpt: decreeDoc.ocrExcerpt,
-        }).then(() => {}).catch(() => {})
+        }).then(checkWrite, reportWriteError)
 
         supabase.from('cases').update({
           is_closed: true,
           stage: targetCase.stage,
           status: targetCase.status,
-        }).eq('id', targetCase.id).then(() => {}).catch(() => {})
+        }).eq('id', targetCase.id).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase closeCase error:', e)
       }
@@ -1281,7 +1293,7 @@ class JudicialStoreService {
           kind: newDoc.kind,
           sha256: newDoc.sha256,
           ocr_excerpt: newDoc.ocrExcerpt,
-        }).then(() => {}).catch(() => {})
+        }).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase document upsert error:', e)
       }
@@ -1301,7 +1313,7 @@ class JudicialStoreService {
 
     if (supabase) {
       try {
-        supabase.from('documents').delete().eq('id', docId).then(() => {}).catch(() => {})
+        supabase.from('documents').delete().eq('id', docId).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase document delete error:', e)
       }
@@ -1384,7 +1396,7 @@ class JudicialStoreService {
           address: newCriminal.address,
           recidivism_score: newCriminal.recidivismScore,
           active_case_number: newCriminal.activeCaseNumber,
-        }).then(() => {}).catch(() => {})
+        }).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase upsert criminal error:', e)
       }
@@ -1400,7 +1412,7 @@ class JudicialStoreService {
       this.notify()
       if (supabase) {
         try {
-          supabase.from('criminals').delete().or(`id.eq.${criminalId},crim_id.eq.${criminalId}`).then(() => {}).catch(() => {})
+          supabase.from('criminals').delete().or(`id.eq.${criminalId},crim_id.eq.${criminalId}`).then(checkWrite, reportWriteError)
         } catch (e) {
           console.warn('Supabase delete criminal error:', e)
         }
@@ -1465,8 +1477,7 @@ class JudicialStoreService {
             email: newLawyer.email,
             chamber: newLawyer.chamber,
           })
-          .then(() => {})
-          .catch(() => {})
+          .then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase upsert lawyer error:', e)
       }
@@ -1505,8 +1516,7 @@ class JudicialStoreService {
             chamber: updated.chamber,
           })
           .eq('id', updated.id)
-          .then(() => {})
-          .catch(() => {})
+          .then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase update lawyer error:', e)
       }
@@ -1531,8 +1541,7 @@ class JudicialStoreService {
             .from('lawyers')
             .delete()
             .eq('id', toDelete.id)
-            .then(() => {})
-            .catch(() => {})
+            .then(checkWrite, reportWriteError)
         } catch (e) {
           console.warn('Supabase delete lawyer error:', e)
         }
@@ -1560,6 +1569,19 @@ class JudicialStoreService {
       counts[h.date] = (counts[h.date] || 0) + 1
     })
     return counts
+  }
+
+  private syncNextHearing(caseId: string, previousDate?: string) {
+    const item = this.cases.find(c => c.id === caseId)
+    if (!item) return
+    const today = localDate()
+    const dates = this.hearings.filter(h => h.caseId === caseId && h.date >= today).map(h => h.date)
+    // A date entered directly in the case file may have no calendar entry yet.
+    if (item.nextHearing >= today && item.nextHearing !== previousDate) dates.push(item.nextHearing)
+    const next = dates.sort()[0] || ''
+    if (item.nextHearing === next) return
+    item.nextHearing = next
+    supabase?.from('cases').update({ next_hearing: next || null }).eq('id', caseId).then(checkWrite, reportWriteError)
   }
 
   public scheduleHearing(params: {
@@ -1612,10 +1634,7 @@ class JudicialStoreService {
       this.alarms = [alarm, ...this.alarms]
     }
 
-    // Update target case next hearing date
-    if (targetCase) {
-      targetCase.nextHearing = params.date
-    }
+    this.syncNextHearing(params.caseId)
 
     this.notify()
 
@@ -1634,7 +1653,7 @@ class JudicialStoreService {
           bench_notes: newHearing.benchNotes,
           has_alarm: newHearing.hasAlarm,
           alarm_urgency: newHearing.alarmUrgency,
-        }).then(() => {}).catch(() => {})
+        }).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase upsert hearing error:', e)
       }
@@ -1646,20 +1665,34 @@ class JudicialStoreService {
   public updateHearing(id: string, updates: Partial<HearingRecord>): HearingRecord | undefined {
     const idx = this.hearings.findIndex((h) => h.id === id)
     if (idx === -1) return undefined
-    this.hearings[idx] = { ...this.hearings[idx], ...updates }
+    const previous = this.hearings[idx]
+    const hearing = { ...previous, ...updates }
+    this.hearings[idx] = hearing
+    this.syncNextHearing(hearing.caseId, previous.date)
+    for (const alarm of this.alarms) {
+      if (alarm.hearingId !== id) continue
+      alarm.triggerTime = `${hearing.date} ${hearing.time}`
+      alarm.message = `Bench hearing listed for ${hearing.stage} in ${hearing.courtHall} at ${hearing.time}.`
+      alarm.isAcknowledged = false
+    }
     this.notify()
-    return this.hearings[idx]
+    supabase?.from('hearings').update({
+      hearing_date: hearing.date, time_slot: hearing.time, stage: hearing.stage,
+      court_hall: hearing.courtHall, bench_notes: hearing.benchNotes,
+    }).eq('id', id).then(checkWrite, reportWriteError)
+    return hearing
   }
 
   public deleteHearing(id: string): boolean {
-    const prevLen = this.hearings.length
+    const removed = this.hearings.find(h => h.id === id)
     this.hearings = this.hearings.filter((h) => h.id !== id)
     this.alarms = this.alarms.filter((a) => a.hearingId !== id)
-    if (this.hearings.length !== prevLen) {
+    if (removed) {
+      this.syncNextHearing(removed.caseId, removed.date)
       this.notify()
       if (supabase) {
         try {
-          supabase.from('hearings').delete().eq('id', id).then(() => {}).catch(() => {})
+          supabase.from('hearings').delete().eq('id', id).then(checkWrite, reportWriteError)
         } catch (e) {
           console.warn('Supabase delete hearing error:', e)
         }
@@ -1777,7 +1810,7 @@ class JudicialStoreService {
           fine_amount_inr: newPunishment.fineAmountInr,
           pronouncement_date: newPunishment.pronouncementDate,
           operative_text: newPunishment.operativeText,
-        }).then(() => {}).catch(() => {})
+        }).then(checkWrite, reportWriteError)
       } catch (e) {
         console.warn('Supabase upsert punishment error:', e)
       }
@@ -1793,7 +1826,7 @@ class JudicialStoreService {
       this.notify()
       if (supabase) {
         try {
-          supabase.from('punishments').delete().eq('id', id).then(() => {}).catch(() => {})
+          supabase.from('punishments').delete().eq('id', id).then(checkWrite, reportWriteError)
         } catch (e) {
           console.warn('Supabase delete punishment error:', e)
         }

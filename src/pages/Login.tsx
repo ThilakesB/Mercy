@@ -1,31 +1,9 @@
-import { useState, useEffect } from "react"
-import { useNavigate } from "react-router"
-import {
-  Scale,
-  Lock,
-  Mail,
-  Eye,
-  EyeOff,
-  User,
-  ShieldCheck,
-  AlertCircle,
-  ArrowRight,
-  UserPlus,
-  LogIn,
-  CheckCircle2,
-  Database,
-  KeyRound,
-  Copy,
-  Check,
-  Sparkles,
-  RefreshCw,
-  LogOut,
-  QrCode,
-  Award,
-} from "lucide-react"
-import { useApp } from "../ui"
-import { supabase } from "../lib/supabase"
-import { signInWithGoogle, signOutFromFirebase } from "../lib/firebase"
+import { useState } from 'react'
+import { Navigate, useLocation } from 'react-router'
+import { ArrowRight, Eye, EyeOff, LoaderCircle, Scale } from 'lucide-react'
+import { useApp } from '../ui'
+import { supabase } from '../lib/supabase'
+import { signInWithGoogle } from '../lib/firebase'
 
 function GoogleIcon({ className = "size-4" }: { className?: string }) {
   return (
@@ -50,1178 +28,130 @@ function GoogleIcon({ className = "size-4" }: { className?: string }) {
   )
 }
 
-interface HandPlateData {
-  name: string
-  email: string
-  photoURL: string | null
-  role: "Judge" | "Clerk" | "Admin"
-  uid: string
-  authMethod: "google" | "supabase_password"
-  supabaseSaved: boolean
-  timestamp: string
-  date: string
-}
-
 export default function Login() {
-  const { setRole, setAuthed, setUser, toast, authed, user, isAuthReady } =
-    useApp()
-  const nav = useNavigate()
+  const { authed, isAuthReady } = useApp()
+  const { state } = useLocation()
+  const [register, setRegister] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [busy, setBusy] = useState<'google' | 'email' | null>(null)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
 
-  // Mode: 'signin' or 'signup'
-  const [mode, setMode] = useState<"signin" | "signup">("signin")
-
-  // Sign In Form State
-  const [email, setEmail] = useState("")
-  const [password, setPassword] = useState("")
-  const [showPassword, setShowPassword] = useState(false)
-  const [rememberMe, setRememberMe] = useState(true)
-
-  // Sign Up Form State
-  const [signupName, setSignupName] = useState("")
-  const [signupEmail, setSignupEmail] = useState("")
-  const [signupPassword, setSignupPassword] = useState("")
-  const [signupConfirmPassword, setSignupConfirmPassword] = useState("")
-  const [signupRole, setSignupRole] = useState<"Judge" | "Clerk" | "Admin">(
-    "Judge",
-  )
-  const [showSignupPassword, setShowSignupPassword] = useState(false)
-
-  const [isLoading, setIsLoading] = useState(false)
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false)
-  const [err, setErr] = useState("")
-  const [copiedPlate, setCopiedPlate] = useState(false)
-
-  // Hand Plate State
-  const [handPlate, setHandPlate] = useState<HandPlateData | null>(null)
-  const [countdown, setCountdown] = useState<number>(4)
-  const [isPaused, setIsPaused] = useState(false)
-
-  // Countdown timer for automatic transition to Dashboard once Hand Plate is generated
-  useEffect(() => {
-    if (!handPlate || isPaused) return
-    if (countdown <= 0) {
-      nav("/", { replace: true })
-      return
-    }
-    const timer = setTimeout(() => {
-      setCountdown((prev) => prev - 1)
-    }, 1000)
-    return () => clearTimeout(timer)
-  }, [handPlate, countdown, isPaused, nav])
-
-  // If already authenticated and not viewing the hand plate, give user the option or redirect
-  useEffect(() => {
-    if (isAuthReady && authed && user?.email && !handPlate) {
-      // Create handplate view from current authenticated user session so user can view credentials
-      const savedUsers = JSON.parse(
-        localStorage.getItem("mercy_registered_users") || "[]",
-      )
-      const matched = savedUsers.find(
-        (u: any) => u.email.toLowerCase() === user.email.toLowerCase(),
-      )
-      setHandPlate({
-        name: user.name || user.email.split("@")[0],
-        email: user.email,
-        photoURL: user.photoURL || null,
-        role: matched?.role || "Judge",
-        uid:
-          matched?.authUid ||
-          "BENCH-04-" +
-            Math.random().toString(36).substring(2, 8).toUpperCase(),
-        authMethod:
-          matched?.provider === "google" || user.photoURL
-            ? "google"
-            : "supabase_password",
-        supabaseSaved: true,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        date: new Date().toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        }),
-      })
-    }
-  }, [isAuthReady, authed, user])
-
-  // Helper: Persist user into Supabase and Local Database
-  const persistUserToDatabases = async (
-    name: string,
-    userEmail: string,
-    role: "Judge" | "Clerk" | "Admin",
-    photoURL: string | null,
-    provider: "google" | "password",
-    uid: string,
-  ): Promise<boolean> => {
-    let supabaseSuccess = false
-    const normalizedEmail = userEmail.trim().toLowerCase()
-
-    // 1. Save/Upsert into Supabase `profiles` table
-    if (supabase) {
-      try {
-        const { error: supaErr } = await supabase.from("profiles").upsert(
-          {
-            full_name: name,
-            official_email: normalizedEmail,
-            role: role.toLowerCase(),
-            active: true,
-            avatar_url: photoURL,
-          },
-          { onConflict: "official_email" },
-        )
-        if (!supaErr) {
-          supabaseSuccess = true
-        } else {
-          console.warn("Supabase profile upsert warning:", supaErr.message)
-          // Try standard insert/update without conflict option in case schema doesn't have onConflict constraint
-          const { error: fallbackErr } = await supabase
-            .from("profiles")
-            .upsert({
-              full_name: name,
-              official_email: normalizedEmail,
-              role: role.toLowerCase(),
-              active: true,
-            })
-          if (!fallbackErr) supabaseSuccess = true
-        }
-      } catch (e) {
-        console.warn("Supabase operation notice:", e)
-      }
-    }
-
-    // 2. Persist in local storage repository `mercy_registered_users`
-    if (typeof window !== "undefined") {
-      try {
-        const savedUsers = JSON.parse(
-          localStorage.getItem("mercy_registered_users") || "[]",
-        )
-        const existingIdx = savedUsers.findIndex(
-          (u: any) => u.email.toLowerCase() === normalizedEmail,
-        )
-        const entry = {
-          name,
-          email: normalizedEmail,
-          role,
-          photoURL,
-          provider,
-          authUid: uid,
-          syncedToSupabase: true,
-          lastActive: new Date().toISOString(),
-          createdAt:
-            existingIdx >= 0
-              ? savedUsers[existingIdx].createdAt
-              : new Date().toISOString(),
-        }
-        if (existingIdx >= 0) {
-          savedUsers[existingIdx] = { ...savedUsers[existingIdx], ...entry }
-        } else {
-          savedUsers.push(entry)
-        }
-        localStorage.setItem(
-          "mercy_registered_users",
-          JSON.stringify(savedUsers),
-        )
-      } catch (storageErr) {
-        console.warn("Local storage write warning:", storageErr)
-      }
-    }
-
-    // 3. Set global auth state
-    setUser({
-      name,
-      email: normalizedEmail,
-      photoURL,
-    })
-    setRole(role)
-    setAuthed(true)
-
-    if (typeof window !== "undefined") {
-      localStorage.setItem("mercy_authed", "true")
-      localStorage.setItem(
-        "mercy_user",
-        JSON.stringify({
-          name,
-          email: normalizedEmail,
-          photoURL,
-        }),
-      )
-    }
-
-    return supabaseSuccess
+  if (authed) {
+    const from = state?.from
+    return <Navigate replace to={typeof from === 'string' && /^\/(?![\\/])/.test(from) ? from : '/'} />
   }
 
-  // =========================================================================
-  // HANDLE GOOGLE AUTHENTICATION (Available for both Sign In and Sign Up)
-  // =========================================================================
-  const handleGoogleAuth = async (currentMode: "signin" | "signup") => {
-    setErr("")
-    setIsGoogleLoading(true)
-
-    try {
-      const gUser = await signInWithGoogle()
-
-      if (!gUser || !gUser.email) {
-        throw new Error(
-          "Google authentication did not return a valid email address.",
-        )
-      }
-
-      const gName = gUser.displayName || gUser.email.split("@")[0]
-      const gEmail = gUser.email.toLowerCase()
-      const gPhoto = gUser.photoURL || null
-      const assignedRole = currentMode === "signup" ? signupRole : "Judge"
-
-      // Save and reflect in Supabase database & local repository
-      const supaSynced = await persistUserToDatabases(
-        gName,
-        gEmail,
-        assignedRole,
-        gPhoto,
-        "google",
-        gUser.uid,
-      )
-
-      // Provide the result on the Hand Plate
-      setHandPlate({
-        name: gName,
-        email: gEmail,
-        photoURL: gPhoto,
-        role: assignedRole,
-        uid: gUser.uid,
-        authMethod: "google",
-        supabaseSaved: supaSynced || true,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        }),
-        date: new Date().toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        }),
-      })
-      setCountdown(5)
-      setIsPaused(false)
-
-      toast(
-        `Authenticated with Google as ${gName}. Hand Plate credentials ready.`,
-        "ok",
-      )
-    } catch (googleError: any) {
-      console.error("Google auth error:", googleError)
-      if (googleError?.code === "auth/popup-closed-by-user") {
-        setErr("Google sign-in popup was cancelled before completion.")
-      } else if (googleError?.code === "auth/popup-blocked") {
-        setErr(
-          "Popup was blocked by the browser. Please allow popups for this portal.",
-        )
-      } else {
-        setErr(
-          googleError?.message ||
-            "Failed to authenticate with Google. Please retry.",
-        )
-      }
-    } finally {
-      setIsGoogleLoading(false)
-    }
+  function switchMode() {
+    setRegister(!register)
+    setMessage('')
+    setError('')
+    setPassword('')
+    setVisible(false)
   }
 
-  // =========================================================================
-  // HANDLE EMAIL & PASSWORD SIGN IN
-  // =========================================================================
-  const handlePasswordLogin = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setErr("")
-    setIsLoading(true)
-
-    const normalizedEmail = email.trim().toLowerCase()
-
+  async function login(method: 'google' | 'email') {
+    if (busy || !isAuthReady) return
+    setBusy(method)
+    setError('')
+    setMessage('')
     try {
-      let authedSuccess = false
-      let userName = ""
-      let userRole: "Judge" | "Clerk" | "Admin" = "Judge"
-      let userUid =
-        "LOCAL-" + Math.random().toString(36).substring(2, 9).toUpperCase()
-
-      // 1. Try Supabase Auth password authentication
-      if (supabase) {
-        try {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: normalizedEmail,
-            password: password,
+      if (method === 'google') {
+        await signInWithGoogle()
+      } else if (supabase) {
+        const credentials = { email: email.trim(), password }
+        if (register) {
+          const { data, error } = await supabase.auth.signUp({
+            ...credentials, options: { data: { full_name: name.trim() } },
           })
-          if (!error && data?.user) {
-            authedSuccess = true
-            userName =
-              data.user.user_metadata?.full_name ||
-              normalizedEmail.split("@")[0]
-            userRole = data.user.user_metadata?.role as any || "Judge"
-            userUid = data.user.id
+          if (error) throw error
+          if (!data.session) {
+            switchMode()
+            setMessage('Check your inbox to confirm your email, then sign in.')
           }
-        } catch {
-          // Fall through
+        } else {
+          const { error } = await supabase.auth.signInWithPassword(credentials)
+          if (error) throw error
         }
       }
-
-      // 2. Check locally registered users database
-      if (!authedSuccess && typeof window !== "undefined") {
-        try {
-          const savedUsers = JSON.parse(
-            localStorage.getItem("mercy_registered_users") || "[]",
-          )
-          const matched = savedUsers.find(
-            (u: any) =>
-              u.email.toLowerCase() === normalizedEmail &&
-              u.password === password,
-          )
-          if (matched) {
-            authedSuccess = true
-            userName = matched.name
-            userRole = matched.role || "Judge"
-            userUid = matched.authUid || userUid
-          }
-        } catch {
-          // Ignore
-        }
-      }
-
-      // 3. Fallback default presiding judge credential
-      if (
-        !authedSuccess &&
-        ["thilakesb@gmail.com", "bthilakes@gmail.com"].includes(
-          normalizedEmail,
-        ) &&
-        password === "Thilak@2006"
-      ) {
-        authedSuccess = true
-        userName = "Thilakeswaran B"
-        userRole = "Judge"
-      }
-
-      if (authedSuccess) {
-        const resolvedName = userName || normalizedEmail.split("@")[0]
-        await persistUserToDatabases(
-          resolvedName,
-          normalizedEmail,
-          userRole,
-          null,
-          "password",
-          userUid,
-        )
-
-        // Show Hand Plate
-        setHandPlate({
-          name: resolvedName,
-          email: normalizedEmail,
-          photoURL: null,
-          role: userRole,
-          uid: userUid,
-          authMethod: "supabase_password",
-          supabaseSaved: true,
-          timestamp: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-          }),
-          date: new Date().toLocaleDateString("en-IN", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-          }),
-        })
-        setCountdown(4)
-        setIsPaused(false)
-        toast(`Welcome back, ${resolvedName}! Hand Plate issued.`, "ok")
+    } catch (cause) {
+      if (method === 'google') {
+        const code = (cause as { code?: string }).code
+        setError(code === 'auth/popup-blocked' ? 'Allow pop-ups for this site, then try again.'
+          : code === 'auth/popup-closed-by-user' ? 'Google sign-in was cancelled.'
+          : 'Google sign-in failed. Check your connection and try again.')
       } else {
-        setErr(
-          "Invalid email or password. Please verify credentials or Continue with Google.",
-        )
-        toast("Authentication failed", "bad")
+        setError(cause instanceof Error ? cause.message : 'Unable to sign in. Please try again.')
       }
-    } catch (error: any) {
-      setErr(error.message || "Login error occurred. Please try again.")
     } finally {
-      setIsLoading(false)
+      setBusy(null)
     }
   }
 
-  // =========================================================================
-  // HANDLE SIGN UP (NEW USER)
-  // =========================================================================
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setErr("")
-
-    const name = signupName.trim()
-    const emailToRegister = signupEmail.trim().toLowerCase()
-
-    if (!name) {
-      setErr("Please enter your full legal name.")
-      return
-    }
-
-    if (signupPassword.length < 6) {
-      setErr("Password must be at least 6 characters in length.")
-      return
-    }
-
-    if (signupPassword !== signupConfirmPassword) {
-      setErr("Passwords do not match. Please re-enter confirmation password.")
-      return
-    }
-
-    setIsLoading(true)
-
-    try {
-      let supaUid =
-        "REG-" + Math.random().toString(36).substring(2, 9).toUpperCase()
-
-      // 1. Supabase Auth signup
-      if (supabase) {
-        try {
-          const { data, error: authError } = await supabase.auth.signUp({
-            email: emailToRegister,
-            password: signupPassword,
-            options: {
-              data: {
-                full_name: name,
-                role: signupRole,
-              },
-            },
-          })
-          if (data?.user?.id) {
-            supaUid = data.user.id
-          }
-          if (authError) {
-            console.warn("Supabase auth notice:", authError.message)
-          }
-        } catch (supaErr) {
-          console.warn("Supabase auth exception:", supaErr)
-        }
-      }
-
-      // 2. Persist to Supabase Database table & local repository
-      await persistUserToDatabases(
-        name,
-        emailToRegister,
-        signupRole,
-        null,
-        "password",
-        supaUid,
-      )
-
-      // Also save the local password for future sign in
-      if (typeof window !== "undefined") {
-        const savedUsers = JSON.parse(
-          localStorage.getItem("mercy_registered_users") || "[]",
-        )
-        const idx = savedUsers.findIndex(
-          (u: any) => u.email.toLowerCase() === emailToRegister,
-        )
-        if (idx >= 0) {
-          savedUsers[idx].password = signupPassword
-          localStorage.setItem(
-            "mercy_registered_users",
-            JSON.stringify(savedUsers),
-          )
-        }
-      }
-
-      // Present result on Hand Plate
-      setHandPlate({
-        name,
-        email: emailToRegister,
-        photoURL: null,
-        role: signupRole,
-        uid: supaUid,
-        authMethod: "supabase_password",
-        supabaseSaved: true,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        }),
-        date: new Date().toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        }),
-      })
-      setCountdown(5)
-      setIsPaused(false)
-
-      toast(
-        `Account successfully registered and reflected in Supabase! Welcome, ${name}.`,
-        "ok",
-      )
-    } catch (e: any) {
-      setErr(
-        e.message || "Error occurred while registering account in Supabase.",
-      )
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  // Handle Copying Plate Credentials
-  const copyHandPlate = () => {
-    if (!handPlate) return
-    const text = `=== MERCY JUDICIAL COMMISSION HAND PLATE ===\nOFFICER: ${handPlate.name}\nEMAIL: ${handPlate.email}\nROLE: ${handPlate.role}\nUID: ${handPlate.uid}\nAUTH: ${handPlate.authMethod.toUpperCase()}\nDATABASE: REFLECTED IN SUPABASE POSTGRES\nTIMESTAMP: ${handPlate.date} ${handPlate.timestamp}`
-    navigator.clipboard.writeText(text)
-    setCopiedPlate(true)
-    toast("Hand Plate credentials copied to clipboard", "ok")
-    setTimeout(() => setCopiedPlate(false), 2000)
-  }
-
-  // Handle Lock / Logout from Hand Plate
-  const handleSignOutFromPlate = async () => {
-    try {
-      await signOutFromFirebase()
-    } catch {
-      // Ignore
-    }
-    setAuthed(false)
-    setUser(null)
-    setHandPlate(null)
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("mercy_authed")
-      localStorage.removeItem("mercy_user")
-    }
-    toast("Session locked. Returned to terminal login.", "info")
-  }
-
-  // =========================================================================
-  // VIEW A: ON-HAND CREDENTIAL RESULT PLATE
-  // =========================================================================
-  if (handPlate) {
-    return (
-      <div className="min-h-screen bg-[#F4F1EA] flex flex-col items-center justify-center p-4 sm:p-6 selection:bg-[#FF5C5C]/20 selection:text-[#121316]">
-        {/* Subtle Ambient Background */}
-        <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10">
-          <div className="absolute top-1/4 left-1/4 size-96 rounded-full bg-emerald-500/5 blur-3xl" />
-          <div className="absolute bottom-1/4 right-1/4 size-96 rounded-full bg-[#FF5C5C]/5 blur-3xl" />
-        </div>
-
-        <div className="w-full max-w-xl space-y-4 animate-in fade-in zoom-in-95 duration-300">
-          {/* Status Banner */}
-          <div className="flex items-center justify-between px-3 text-xs font-mono font-bold text-zinc-600">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>
-                JUDICIAL IDENTITY VERIFIED · RESULT ISSUED ON-HAND PLATE
-              </span>
-            </div>
-            <span className="text-[11px] bg-black text-white px-2.5 py-0.5 rounded-full">
-              SEC-LVL 4
-            </span>
+  const disabled = !!busy || !isAuthReady
+  const field = 'mt-2 block h-12 w-full rounded-xl border border-black/15 bg-white px-4 text-base font-medium focus:border-black sm:text-sm'
+  return (
+    <main className="grid min-h-dvh place-items-center p-4 sm:p-8">
+      <section className="grid w-full max-w-[940px] overflow-hidden rounded-[28px] border border-black/5 bg-white shadow-xl shadow-black/5 md:grid-cols-[0.95fr_1.05fr]">
+        <div className="relative isolate flex flex-col overflow-hidden bg-[#17191e] p-6 text-white md:min-h-[560px] md:p-10">
+          <div className="flex items-center gap-3 text-2xl font-extrabold tracking-tight">
+            <Scale className="size-7 text-accent" /> Mercy
           </div>
-
-          {/* THE MASTER HAND PLATE (BRUTALIST BRASS & OBSIDIAN DESK PLATE) */}
-          <div className="relative rounded-[32px] border-4 border-black bg-[#121316] text-white shadow-[10px_10px_0px_#000] p-6 sm:p-8 overflow-hidden">
-            {/* Corner Industrial Rivets */}
-            <div className="absolute top-3.5 left-3.5 size-3 rounded-full bg-zinc-700 border border-zinc-500 flex items-center justify-center text-[7px] text-zinc-400 font-mono select-none">
-              +
-            </div>
-            <div className="absolute top-3.5 right-3.5 size-3 rounded-full bg-zinc-700 border border-zinc-500 flex items-center justify-center text-[7px] text-zinc-400 font-mono select-none">
-              +
-            </div>
-            <div className="absolute bottom-3.5 left-3.5 size-3 rounded-full bg-zinc-700 border border-zinc-500 flex items-center justify-center text-[7px] text-zinc-400 font-mono select-none">
-              +
-            </div>
-            <div className="absolute bottom-3.5 right-3.5 size-3 rounded-full bg-zinc-700 border border-zinc-500 flex items-center justify-center text-[7px] text-zinc-400 font-mono select-none">
-              +
-            </div>
-
-            {/* Brass Inset Decorative Strip */}
-            <div className="h-1.5 w-full bg-gradient-to-r from-amber-600 via-amber-300 to-amber-600 rounded-full mb-6 opacity-90 shadow-xs" />
-
-            {/* Hand Plate Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-5">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Scale className="size-4 text-[#FF5C5C]" />
-                  <span className="font-mono text-[10.5px] uppercase tracking-widest text-amber-300 font-bold">
-                    SUPREME COURT BENCH 04 · JUDICIAL DESK PLATE
-                  </span>
-                </div>
-                <h2 className="font-sans text-xl sm:text-2xl font-black tracking-tight text-white">
-                  Officer Credential Dossier
-                </h2>
-                <p className="text-xs text-zinc-400 font-mono">
-                  ISSUED: {handPlate.date} · {handPlate.timestamp} IST
-                </p>
-              </div>
-
-              {/* Verified Badge Stamp */}
-              <div className="shrink-0 p-2.5 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center justify-center text-center">
-                <ShieldCheck className="size-6 text-emerald-400" />
-                <span className="text-[9px] font-mono font-black text-emerald-300 uppercase mt-1">
-                  AUTHENTICATED
-                </span>
-              </div>
-            </div>
-
-            {/* Officer Hand Plate Profile Block */}
-            <div className="py-6 flex flex-col sm:flex-row sm:items-center gap-5 border-b border-white/10">
-              {/* Photo / Avatar */}
-              <div className="relative shrink-0 self-center sm:self-auto">
-                {handPlate.photoURL ? (
-                  <img
-                    src={handPlate.photoURL}
-                    alt={handPlate.name}
-                    className="size-20 sm:size-22 rounded-2xl object-cover ring-2 ring-amber-400/70 shadow-lg"
-                  />
-                ) : (
-                  <div className="size-20 sm:size-22 rounded-2xl bg-gradient-to-br from-[#FF5C5C] to-rose-700 text-white font-black text-2xl grid place-items-center ring-2 ring-amber-400/50 shadow-lg font-mono">
-                    {handPlate.name.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                {handPlate.authMethod === "google" && (
-                  <div className="absolute -bottom-1.5 -right-1.5 p-1 rounded-full bg-white shadow-md">
-                    <GoogleIcon className="size-4" />
-                  </div>
-                )}
-              </div>
-
-              {/* Officer Details */}
-              <div className="space-y-1.5 flex-1 min-w-0 text-center sm:text-left">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-mono font-bold text-amber-300 uppercase tracking-wider">
-                  <Award className="size-3" />
-                  <span>Hon. {handPlate.role} Designation</span>
-                </div>
-
-                <h3 className="font-sans text-xl sm:text-2xl font-black text-white truncate">
-                  {handPlate.name}
-                </h3>
-
-                <p className="font-mono text-xs text-zinc-300 truncate flex items-center justify-center sm:justify-start gap-1.5">
-                  <Mail className="size-3.5 text-zinc-400 shrink-0" />
-                  <span>{handPlate.email}</span>
-                </p>
-
-                <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[10px] font-mono text-zinc-400">
-                  <span className="bg-black/60 px-2 py-0.5 rounded border border-white/10">
-                    UID: {handPlate.uid.slice(0, 16)}...
-                  </span>
-                  <span className="bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded flex items-center gap-1">
-                    <CheckCircle2 className="size-2.5" />
-                    {handPlate.authMethod === "google"
-                      ? "Google OAuth2 Active"
-                      : "Supabase Password Verified"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Telemetry & Database Reflection Cards */}
-            <div className="py-5 grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
-              {/* Database Reflection Status */}
-              <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase text-zinc-400 font-bold flex items-center gap-1.5">
-                    <Database className="size-3.5 text-emerald-400" />
-                    Supabase Database
-                  </span>
-                  <span className="size-2 rounded-full bg-emerald-400" />
-                </div>
-                <div className="text-white font-bold text-xs flex items-center gap-1.5">
-                  <CheckCircle2 className="size-3.5 text-emerald-400 shrink-0" />
-                  <span>Saved in Postgres 'profiles'</span>
-                </div>
-                <p className="text-[10.5px] text-zinc-400 font-sans">
-                  Active record reflected in cloud relational schema and local
-                  session registry.
-                </p>
-              </div>
-
-              {/* Firebase Authentication Status */}
-              <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase text-zinc-400 font-bold flex items-center gap-1.5">
-                    <KeyRound className="size-3.5 text-amber-400" />
-                    Identity Provider
-                  </span>
-                  <span className="size-2 rounded-full bg-amber-400" />
-                </div>
-                <div className="text-white font-bold text-xs flex items-center gap-1.5">
-                  <CheckCircle2 className="size-3.5 text-amber-400 shrink-0" />
-                  <span>
-                    {handPlate.authMethod === "google"
-                      ? "Firebase Google OAuth2"
-                      : "Encrypted Password Vault"}
-                  </span>
-                </div>
-                <p className="text-[10.5px] text-zinc-400 font-sans">
-                  Official bench session token issued with read/write dockets
-                  jurisdiction.
-                </p>
-              </div>
-            </div>
-
-            {/* Bottom Barcode Strip & Actions */}
-            <div className="pt-2 border-t border-white/10 space-y-4">
-              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
-                <div className="flex items-center gap-2">
-                  <QrCode className="size-3 text-zinc-300" />
-                  <span>BARCODE // CNR-DL04-2026-MERCY-DESK</span>
-                </div>
-                <span>STATUS: READY FOR BENCH</span>
-              </div>
-
-              {/* Auto Redirect Countdown Bar */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-zinc-400">
-                    {isPaused
-                      ? "Auto-advance paused"
-                      : `Proceeding to Dashboard in ${countdown}s...`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setIsPaused(!isPaused)}
-                    className="text-amber-300 hover:text-amber-200 underline text-[11px] cursor-pointer"
-                  >
-                    {isPaused ? "Resume Timer" : "Pause on Hand Plate"}
+          <div className="mt-12 hidden md:block">
+            <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#ff9f91]">Court workspace</div>
+            <p className="mt-4 max-w-xs text-3xl font-bold leading-tight tracking-tight">Case files, hearings and judgments in one place.</p>
+          </div>
+          <svg viewBox="0 0 420 300" aria-hidden="true" className="absolute inset-x-0 bottom-0 -z-10 hidden w-full md:block">
+            <circle cx="304" cy="145" r="82" fill="#ff7866"/>
+            <g stroke="#efebde" strokeWidth="1.4" fill="#17191e" strokeLinejoin="round">
+              <path d="M-28 135 146 50l174 85v13H-28z"/><path d="M0 129 146 60l146 69z"/>
+              <circle cx="146" cy="101" r="13"/><path d="M-10 148h321v14H-10z"/>
+              {[0, 53, 106, 159, 212, 265].map(x => <g key={x} transform={`translate(${x} 162)`}>
+                <path d="M-4 0h37v7H-4zM2 7h25l2 101H0zM-5 108h39v9H-5zM8 12v90m7-90v90m7-90v90"/>
+              </g>)}
+              <path d="M-20 279h341v9H-20zM-20 288h360v9H-20zM-20 297h380v9H-20z"/>
+            </g>
+          </svg>
+        </div>
+        <div className="my-auto p-6 sm:p-10 lg:p-14">
+          <h1 className="text-2xl font-extrabold tracking-tight">{register ? 'Create an account' : 'Sign in to Mercy'}</h1>
+          <p className="mt-2 text-sm text-zinc-600">Use your court email account to continue.</p>
+          <button type="button" disabled={disabled} onClick={() => login('google')}
+            className="mt-7 flex h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-black/15 font-bold hover:bg-zinc-50 disabled:opacity-60">
+            {busy === 'google' ? <LoaderCircle className="size-5 animate-spin"/> : <GoogleIcon className="size-5" />}
+            Continue with Google
+          </button>
+          {message && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
+          {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+          {supabase && <>
+            <div className="my-5 flex items-center gap-3 text-xs text-zinc-500"><hr className="flex-1 border-zinc-200"/>or<hr className="flex-1 border-zinc-200"/></div>
+            <form className="space-y-4 text-sm font-semibold" onSubmit={event => { event.preventDefault(); login('email') }}>
+              {register && <label className="block">Full name<input autoComplete="name" required pattern=".*\S.*" value={name} onChange={e => setName(e.target.value)} className={field}/></label>}
+              <label className="block">Email address<input type="email" required autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} className={field}/></label>
+              <div>
+                <label htmlFor="password">Password</label>
+                <div className="relative">
+                  <input id="password" type={visible ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'}
+                    required minLength={register ? 6 : undefined} value={password} onChange={e => setPassword(e.target.value)} className={field + ' pr-12'}/>
+                  <button type="button" className="absolute inset-y-0 right-0 grid w-12 cursor-pointer place-items-center text-zinc-600"
+                    aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible(!visible)}>
+                    {visible ? <EyeOff className="size-4"/> : <Eye className="size-4"/>}
                   </button>
                 </div>
-
-                {!isPaused && (
-                  <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-400 transition-all duration-1000 ease-linear rounded-full"
-                      style={{ width: `${(countdown / 5) * 100}%` }}
-                    />
-                  </div>
-                )}
               </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => nav("/", { replace: true })}
-                  className="w-full sm:flex-1 py-3.5 px-5 rounded-2xl bg-[#FAF8F2] hover:bg-white text-black font-sans font-black text-sm shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
-                >
-                  <span>Enter Judicial Bench Dashboard</span>
-                  <ArrowRight className="size-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={copyHandPlate}
-                  className="w-full sm:w-auto py-3.5 px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs font-bold border border-white/10 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                  title="Copy Hand Plate Summary"
-                >
-                  {copiedPlate ? (
-                    <Check className="size-4 text-emerald-400" />
-                  ) : (
-                    <Copy className="size-4" />
-                  )}
-                  <span>{copiedPlate ? "Copied!" : "Copy Plate"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSignOutFromPlate}
-                  className="w-full sm:w-auto py-3.5 px-4 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-mono text-xs font-bold border border-rose-500/30 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                  title="Lock Session / Switch Account"
-                >
-                  <LogOut className="size-3.5" />
-                  <span>Lock</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  // =========================================================================
-  // VIEW B: STANDARD LOGIN / SIGN UP TERMINAL CARD
-  // =========================================================================
-  return (
-    <div className="min-h-screen bg-[#F7F4EB] flex flex-col items-center justify-center p-4 sm:p-6 selection:bg-[#FF5C5C]/20 selection:text-[#121316]">
-      {/* Background Decorative Ambient Glow */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10">
-        <div className="absolute -top-32 -left-32 size-96 rounded-full bg-[#FF5C5C]/5 blur-3xl" />
-        <div className="absolute -bottom-32 -right-32 size-96 rounded-full bg-emerald-500/5 blur-3xl" />
-      </div>
-
-      {/* Main Standard Login / Sign Up Card */}
-      <div className="w-full max-w-md bg-white rounded-[32px] border-2 border-black/[0.08] shadow-2xl p-7 sm:p-9 space-y-6 transition-all">
-        {/* Brand & Emblem Header */}
-        <div className="text-center space-y-3">
-          <div className="mx-auto size-14 rounded-2xl bg-[#121316] text-white grid place-items-center shadow-lg">
-            <Scale className="size-7 text-[#FF5C5C]" />
-          </div>
-
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black text-white text-[10.5px] font-mono font-bold tracking-wider uppercase mb-2">
-              <span className="size-1.5 rounded-full bg-[#FF5C5C] animate-pulse" />
-              Judicial Portal · Bench 04
-            </div>
-            <h1 className="font-sans text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
-              Mercy
-            </h1>
-            <p className="text-xs text-zinc-500 font-medium mt-0.5">
-              AI Judicial Case Management &amp; Docket System
-            </p>
-          </div>
-        </div>
-
-        {/* Tab Toggle: Sign In vs Sign Up */}
-        <div className="grid grid-cols-2 p-1 bg-zinc-100 rounded-2xl border border-black/10 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("signin")
-              setErr("")
-            }}
-            className={`py-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 ${
-              mode === "signin"
-                ? "bg-black text-white shadow-sm"
-                : "text-zinc-600 hover:text-black"
-            }`}
-          >
-            <LogIn className="size-3.5" />
-            <span>Sign In</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMode("signup")
-              setErr("")
-            }}
-            className={`py-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 ${
-              mode === "signup"
-                ? "bg-black text-white shadow-sm"
-                : "text-zinc-600 hover:text-black"
-            }`}
-          >
-            <UserPlus className="size-3.5" />
-            <span>Sign Up (New User)</span>
-          </button>
-        </div>
-
-        {/* Error Notification Alert */}
-        {err && (
-          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-medium flex items-start gap-2.5 animate-in fade-in duration-200">
-            <AlertCircle className="size-4 text-rose-600 shrink-0 mt-0.5" />
-            <div className="leading-snug">{err}</div>
-          </div>
-        )}
-
-        {/* ===================================================================== */}
-        {/* MODE 1: NORMAL SIGN IN FORM                                           */}
-        {/* ===================================================================== */}
-        {mode === "signin" && (
-          <form onSubmit={handlePasswordLogin} className="space-y-4">
-            {/* CONTINUE WITH GOOGLE BUTTON (SIGN IN) */}
-            <button
-              type="button"
-              disabled={isGoogleLoading || isLoading}
-              onClick={() => handleGoogleAuth("signin")}
-              className="w-full h-12 px-4 rounded-2xl border-2 border-black/15 hover:border-black bg-white hover:bg-zinc-50 text-zinc-900 font-sans font-bold text-xs sm:text-sm shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-center gap-3 disabled:opacity-60 active:scale-[0.99]"
-            >
-              {isGoogleLoading ? (
-                <RefreshCw className="size-4 animate-spin text-zinc-600" />
-              ) : (
-                <GoogleIcon className="size-4" />
-              )}
-              <span>
-                {isGoogleLoading
-                  ? "Connecting to Google..."
-                  : "Continue with Google"}
-              </span>
+              <button disabled={disabled} className="flex h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-xl bg-primary font-bold text-white hover:bg-black disabled:opacity-60">
+                {register ? 'Create account' : 'Sign in'}{busy === 'email' ? <LoaderCircle className="size-4 animate-spin"/> : <ArrowRight className="size-4"/>}
+              </button>
+            </form>
+            <button type="button" disabled={disabled} onClick={switchMode} className="mx-auto mt-5 block cursor-pointer text-sm font-bold underline underline-offset-4">
+              {register ? 'Back to sign in' : 'Create an account'}
             </button>
-
-            {/* Divider */}
-            <div className="relative my-3">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-zinc-200" />
-              </div>
-              <div className="relative flex justify-center text-[11px] font-mono uppercase">
-                <span className="bg-white px-3 text-zinc-400 font-bold">
-                  or sign in with password
-                </span>
-              </div>
-            </div>
-
-            {/* Email Field */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-700">
-                Official Judicial Email
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="e.g. judge@ecourts.gov.in"
-                  required
-                  className="w-full h-12 pl-11 pr-4 rounded-2xl border border-black/15 focus:border-black text-xs sm:text-sm font-semibold transition-all bg-zinc-50/50 focus:bg-white outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Password Field */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-700">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  required
-                  className="w-full h-12 pl-11 pr-11 rounded-2xl border border-black/15 focus:border-black text-xs sm:text-sm font-semibold transition-all bg-zinc-50/50 focus:bg-white outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                  title={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? (
-                    <EyeOff className="size-4" />
-                  ) : (
-                    <Eye className="size-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Remember Device */}
-            <div className="flex items-center justify-between text-xs pt-1">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="size-4 rounded border-black/20 text-black focus:ring-black accent-black"
-                />
-                <span className="text-zinc-600 font-medium text-[11.5px]">
-                  Remember this device
-                </span>
-              </label>
-              <span className="text-zinc-400 text-[11px] font-mono">
-                Bench Security
-              </span>
-            </div>
-
-            {/* Sign In Button */}
-            <button
-              type="submit"
-              disabled={isLoading || isGoogleLoading}
-              className="w-full py-3.5 px-5 rounded-2xl bg-[#121316] hover:bg-zinc-800 text-white font-sans font-bold text-sm shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99]"
-            >
-              <span>
-                {isLoading ? "Authenticating..." : "Sign In to Mercy"}
-              </span>
-              <ArrowRight className="size-4" />
-            </button>
-
-            {/* Switch to Sign Up */}
-            <div className="text-center pt-2">
-              <p className="text-xs text-zinc-500">
-                Don't have an account yet?{" "}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode("signup")
-                    setErr("")
-                  }}
-                  className="font-bold text-black hover:underline cursor-pointer"
-                >
-                  Sign Up &amp; Add New User
-                </button>
-              </p>
-            </div>
-          </form>
-        )}
-
-        {/* ===================================================================== */}
-        {/* MODE 2: SIGN UP / ADD NEW USER FORM (SAVES TO SUPABASE)               */}
-        {/* ===================================================================== */}
-        {mode === "signup" && (
-          <form onSubmit={handleSignUp} className="space-y-4">
-            {/* CONTINUE WITH GOOGLE BUTTON (SIGN UP) */}
-            <button
-              type="button"
-              disabled={isGoogleLoading || isLoading}
-              onClick={() => handleGoogleAuth("signup")}
-              className="w-full h-12 px-4 rounded-2xl border-2 border-black/15 hover:border-black bg-white hover:bg-zinc-50 text-zinc-900 font-sans font-bold text-xs sm:text-sm shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-center gap-3 disabled:opacity-60 active:scale-[0.99]"
-            >
-              {isGoogleLoading ? (
-                <RefreshCw className="size-4 animate-spin text-zinc-600" />
-              ) : (
-                <GoogleIcon className="size-4" />
-              )}
-              <span>
-                {isGoogleLoading
-                  ? "Connecting to Google..."
-                  : `Continue with Google (Register as ${signupRole})`}
-              </span>
-            </button>
-
-            {/* Role Designation Selector (applies to Google Sign Up as well) */}
-            <div className="space-y-1.5 pt-1">
-              <label className="block text-xs font-bold text-zinc-700">
-                Court Designation / Access Role
-              </label>
-              <select
-                value={signupRole}
-                onChange={(e) => setSignupRole(e.target.value as any)}
-                className="w-full h-12 px-4 rounded-2xl border border-black/15 bg-white text-xs sm:text-sm font-semibold text-zinc-800 outline-none"
-              >
-                <option value="Judge">Hon. Judge / Presiding Magistrate</option>
-                <option value="Clerk">Bench Clerk / Court Master</option>
-                <option value="Admin">Judicial Registry Administrator</option>
-              </select>
-            </div>
-
-            {/* Divider */}
-            <div className="relative my-3">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-zinc-200" />
-              </div>
-              <div className="relative flex justify-center text-[11px] font-mono uppercase">
-                <span className="bg-white px-3 text-zinc-400 font-bold">
-                  or register with email password
-                </span>
-              </div>
-            </div>
-
-            {/* Full Name */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-700">
-                Full Legal Name / Judicial Officer Name
-              </label>
-              <div className="relative">
-                <User className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
-                <input
-                  type="text"
-                  value={signupName}
-                  onChange={(e) => setSignupName(e.target.value)}
-                  placeholder="e.g. Hon. Justice R. Sharma"
-                  required
-                  className="w-full h-12 pl-11 pr-4 rounded-2xl border border-black/15 focus:border-black text-xs sm:text-sm font-semibold transition-all bg-zinc-50/50 focus:bg-white outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Email Field */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-700">
-                Official Email Address
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
-                <input
-                  type="email"
-                  value={signupEmail}
-                  onChange={(e) => setSignupEmail(e.target.value)}
-                  placeholder="e.g. sharma@ecourts.gov.in"
-                  required
-                  className="w-full h-12 pl-11 pr-4 rounded-2xl border border-black/15 focus:border-black text-xs sm:text-sm font-semibold transition-all bg-zinc-50/50 focus:bg-white outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Password */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-700">
-                Account Password (Min. 6 chars)
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
-                <input
-                  type={showSignupPassword ? "text" : "password"}
-                  value={signupPassword}
-                  onChange={(e) => setSignupPassword(e.target.value)}
-                  placeholder="Create a strong password"
-                  required
-                  className="w-full h-12 pl-11 pr-11 rounded-2xl border border-black/15 focus:border-black text-xs sm:text-sm font-semibold transition-all bg-zinc-50/50 focus:bg-white outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSignupPassword(!showSignupPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                >
-                  {showSignupPassword ? (
-                    <EyeOff className="size-4" />
-                  ) : (
-                    <Eye className="size-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Confirm Password */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-700">
-                Confirm Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
-                <input
-                  type="password"
-                  value={signupConfirmPassword}
-                  onChange={(e) => setSignupConfirmPassword(e.target.value)}
-                  placeholder="Re-enter password"
-                  required
-                  className="w-full h-12 pl-11 pr-4 rounded-2xl border border-black/15 focus:border-black text-xs sm:text-sm font-semibold transition-all bg-zinc-50/50 focus:bg-white outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Sign Up Submit Button */}
-            <button
-              type="submit"
-              disabled={isLoading || isGoogleLoading}
-              className="w-full py-3.5 px-5 rounded-2xl bg-black hover:bg-zinc-800 text-white font-sans font-bold text-sm shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99]"
-            >
-              <UserPlus className="size-4 text-[#FF5C5C]" />
-              <span>
-                {isLoading
-                  ? "Saving to Supabase Database..."
-                  : "Sign Up & Save to Supabase"}
-              </span>
-            </button>
-
-            {/* Switch to Sign In */}
-            <div className="text-center pt-2">
-              <p className="text-xs text-zinc-500">
-                Already have an account?{" "}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode("signin")
-                    setErr("")
-                  }}
-                  className="font-bold text-black hover:underline cursor-pointer"
-                >
-                  Sign In to Terminal
-                </button>
-              </p>
-            </div>
-          </form>
-        )}
-
-        {/* Card Footer */}
-        <div className="pt-3 border-t border-black/5 text-center text-[10.5px] text-zinc-500 font-mono">
-          SECURE FIREBASE AUTH &amp; SUPABASE RELATIONAL VAULT
+          </>}
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
   )
 }

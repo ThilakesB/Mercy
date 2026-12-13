@@ -1,6 +1,6 @@
 import { createBrowserRouter, RouterProvider } from "react-router"
 import Layout from "./Layout"
-import { AppProvider } from "./ui"
+import { AppProvider, AUTHORIZED_EMAILS } from "./ui"
 import Login from "./pages/Login"
 import Dashboard from "./pages/Dashboard"
 import Cases from "./pages/Cases"
@@ -33,7 +33,7 @@ function ProtectedPrint() {
   if (!isAuthReady) return null
   const isEmailAllowed = Boolean(
     user?.email &&
-      ["thilakesb@gmail.com", "bthilakes@gmail.com"].includes(
+      AUTHORIZED_EMAILS.includes(
         user.email.toLowerCase().trim(),
       ),
   )

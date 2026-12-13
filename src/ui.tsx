@@ -1,5 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, useRef, type ReactNode } from 'react'
 import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Info, Sparkles, X, XCircle } from 'lucide-react'
+import { auth, onAuthStateChanged, signOutFromFirebase } from './lib/firebase'
+import { supabase } from './lib/supabase'
+import { judicialStore } from './lib/judicialStore'
 import type { Src, Status } from './data'
 import { statusLabel } from './data'
 
@@ -15,15 +18,12 @@ export const AUTHORIZED_EMAILS = ['thilakesb@gmail.com', 'bthilakes@gmail.com']
 
 interface Ctx {
   role: Role
-  setRole: (r: Role) => void
   user: UserProfile | null
-  setUser: (u: UserProfile | null) => void
   logout: () => void
   toast: (msg: string, kind?: Toast['kind']) => void
   revealed: boolean
   setRevealed: (v: boolean) => void
   authed: boolean
-  setAuthed: (v: boolean) => void
   isAuthReady: boolean
   theme: 'swiss-light'
   setTheme: (t: 'swiss-light') => void
@@ -35,89 +35,70 @@ export const useApp = () => useContext(AppCtx)
 export function AppProvider({ children }: { children: ReactNode }) {
   const [role, setRole] = useState<Role>('Judge')
   const [revealed, setRevealed] = useState(false)
-  const [authed, setAuthedState] = useState<boolean>(false)
-  const [user, setUserState] = useState<UserProfile | null>(null)
-  const [isAuthReady, setIsAuthReady] = useState<boolean>(false)
+  const [user, setUser] = useState<UserProfile | null>(null)
+  const [isAuthReady, setIsAuthReady] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [theme, setThemeState] = useState<'swiss-light'>('swiss-light')
 
-  // Real-time Firebase Authentication listener & Strict Email Enforcement
   useEffect(() => {
-    let unsub = () => {}
-    import('./lib/firebase').then(({ auth, onAuthStateChanged, signOutFromFirebase }) => {
-      unsub = onAuthStateChanged(auth, (fbUser) => {
-        if (fbUser && fbUser.email) {
-          const profile: UserProfile = {
-            name: fbUser.displayName || fbUser.email.split('@')[0],
-            email: fbUser.email,
-            photoURL: fbUser.photoURL,
-          }
-          setAuthedState(true)
-          setUserState(profile)
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('mercy_authed', 'true')
-            localStorage.setItem('mercy_user', JSON.stringify(profile))
-          }
-        } else {
-          // Check if valid session exists
-          const savedAuthed = typeof window !== 'undefined' ? localStorage.getItem('mercy_authed') : null
-          const savedUserStr = typeof window !== 'undefined' ? localStorage.getItem('mercy_user') : null
-          if (savedAuthed === 'true' && savedUserStr) {
-            try {
-              const parsed = JSON.parse(savedUserStr)
-              if (parsed?.email) {
-                setAuthedState(true)
-                setUserState(parsed)
-              } else {
-                setAuthedState(false)
-                setUserState(null)
-              }
-            } catch {
-              setAuthedState(false)
-              setUserState(null)
-            }
-          } else {
-            setAuthedState(false)
-            setUserState(null)
-          }
-        }
-        setIsAuthReady(true)
-      })
+    // Discard legacy password copies and flags. Only provider sessions can restore access.
+    for (const key of ['mercy_registered_users', 'mercy_authed', 'mercy_user', 'nyayadesk_authed', 'nyayadesk_user']) {
+      localStorage.removeItem(key)
+    }
+    let google: UserProfile | null | undefined
+    let passwordUser: UserProfile | null | undefined = supabase ? undefined : null
+    let passwordRole: Role = 'Clerk'
+    let disposed = false
+    const updateSession = () => {
+      if (disposed || google === undefined || passwordUser === undefined) return
+      const profile = passwordUser ?? google
+      setUser(profile)
+      setRole(passwordUser ? passwordRole : 'Judge')
+      setRevealed(false)
+      setIsAuthReady(true)
+    }
+    const unsubscribe = onAuthStateChanged(auth, (account) => {
+      google = account?.email ? {
+        name: account.displayName || account.email.split('@')[0],
+        email: account.email,
+        photoURL: account.photoURL,
+      } : null
+      updateSession()
     })
-
-    return () => unsub()
+    const subscription = supabase?.auth.onAuthStateChange((_event, session) => {
+      const account = session?.user
+      const role = account?.app_metadata?.role
+      passwordRole = role === 'Admin' || role === 'Judge' || role === 'Clerk'
+        ? role : AUTHORIZED_EMAILS.includes(account?.email?.toLowerCase() ?? '') ? 'Judge' : 'Clerk'
+      passwordUser = account?.email ? {
+        name: account.user_metadata?.full_name || account.email.split('@')[0],
+        email: account.email,
+      } : null
+      updateSession()
+    })
+    return () => {
+      disposed = true
+      unsubscribe()
+      subscription?.data.subscription.unsubscribe()
+    }
   }, [])
 
-  const setAuthed = (v: boolean) => {
-    setAuthedState(v)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('mercy_authed', v ? 'true' : 'false')
-    }
-  }
+  const email = user?.email
+  useEffect(() => {
+    if (!email || !supabase) return
+    void judicialStore.syncFromSupabase()
+  }, [email])
 
-  const setUser = (u: UserProfile | null) => {
-    setUserState(u)
-    if (typeof window !== 'undefined') {
-      if (u) localStorage.setItem('mercy_user', JSON.stringify(u))
-      else {
-        localStorage.removeItem('mercy_user')
-        localStorage.removeItem('nyayadesk_user')
-      }
+  const logout = async () => {
+    const results = await Promise.allSettled([
+      signOutFromFirebase(),
+      supabase?.auth.signOut({ scope: 'local' }).then(({ error }) => {
+        if (error) throw error
+      }),
+    ])
+    if (results.some(result => result.status === 'rejected')) {
+      toast('Sign-out did not finish. Check your connection and try again.', 'bad')
     }
-  }
-
-  const logout = () => {
-    setAuthed(false)
-    setUser(null)
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('mercy_authed')
-      localStorage.removeItem('nyayadesk_authed')
-      localStorage.removeItem('mercy_user')
-      localStorage.removeItem('nyayadesk_user')
-    }
-    import('./lib/firebase').then(({ signOutFromFirebase }) => {
-      signOutFromFirebase().catch(() => {})
-    })
   }
 
   useEffect(() => {
@@ -142,18 +123,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     <AppCtx.Provider
       value={{
         role,
-        setRole: (r) => {
-          setRole(r)
-          if (r !== 'Judge') setRevealed(false)
-        },
         user,
-        setUser,
         logout,
         toast,
         revealed,
         setRevealed,
-        authed,
-        setAuthed,
+        authed: !!user,
         isAuthReady,
         theme,
         setTheme,
@@ -389,15 +364,17 @@ export function Field({
   label,
   children,
   hint,
+  required,
 }: {
   label: string
   children: ReactNode
   hint?: string
+  required?: boolean
 }) {
   return (
     <label className="block">
       <span className="mb-1.5 block text-xs font-bold text-foreground">
-        {label}
+        {label}{required && <span className="text-rose-600"> *</span>}
       </span>
       {children}
       {hint && <span className="mt-1 block text-[11px] text-muted-foreground">{hint}</span>}
@@ -472,13 +449,22 @@ export function Modal({
   title,
   children,
   size = 'md',
+  footer,
 }: {
+  footer?: ReactNode
   open: boolean
   onClose: () => void
   title: string
   children: ReactNode
   size?: 'sm' | 'md' | 'lg' | 'xl'
 }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = dialog.current
+    if (!open || !node) return
+    node.showModal()
+    return () => node.close()
+  }, [open])
   if (!open) return null
   const sz = {
     sm: 'max-w-md',
@@ -488,22 +474,25 @@ export function Modal({
   }[size]
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-      <div className={cn('w-full rounded-3xl border border-black/10 bg-white text-card-foreground shadow-2xl slidein overflow-hidden', sz)}>
+    <dialog ref={dialog} aria-label={title} onCancel={onClose}
+      className={cn('m-auto w-[calc(100%-2rem)] max-h-[92dvh] rounded-3xl bg-white text-card-foreground shadow-2xl backdrop:bg-black/40 backdrop:backdrop-blur-xs', sz)}>
+      <div className="flex max-h-[92dvh] flex-col">
         <div className="flex items-center justify-between border-b border-black/[0.06] px-6 py-4.5">
           <h3 className="text-sm font-bold text-foreground">
             {title}
           </h3>
           <button
             onClick={onClose}
+            type="button" aria-label="Close dialog"
             className="grid size-8 place-items-center rounded-full bg-zinc-100 text-zinc-500 hover:bg-zinc-200 hover:text-black transition-colors cursor-pointer"
           >
             <X className="size-4" />
           </button>
         </div>
-        <div className="max-h-[85vh] overflow-y-auto p-6">{children}</div>
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-6">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-border p-4">{footer}</div>}
       </div>
-    </div>
+    </dialog>
   )
 }
 
@@ -511,7 +500,9 @@ export function EmptyState({
   title,
   text,
   action,
+  icon,
 }: {
+  icon?: ReactNode
   title: string
   text?: string
   action?: ReactNode
@@ -519,7 +510,7 @@ export function EmptyState({
   return (
     <div className="grid place-items-center p-12 text-center">
       <div className="mb-3 grid size-12 place-items-center rounded-full bg-zinc-100 text-zinc-400">
-        <FileText className="size-6" />
+        {icon ?? <FileText className="size-6" />}
       </div>
       <div className="text-sm font-bold text-foreground">{title}</div>
       {text && <p className="mt-1 max-w-md text-xs text-muted-foreground">{text}</p>}

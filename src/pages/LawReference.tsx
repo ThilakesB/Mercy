@@ -1,3 +1,5 @@
+import { useLocation } from 'react-router'
+import { matchesLaw } from '../lib/docket'
 import { useState, useRef, useEffect } from 'react'
 import {
   BookOpen,
@@ -38,6 +40,8 @@ export default function LawReference() {
   const { toast } = useApp()
   const laws = judicialStore.getStatutoryLaws()
 
+  const location = useLocation()
+  const panel = useRef<HTMLDivElement>(null)
   const [searchLaw, setSearchLaw] = useState('')
   const [selectedActFilter, setSelectedActFilter] = useState('ALL')
   const [selectedLawId, setSelectedLawId] = useState<string>(laws[0]?.id || '')
@@ -75,28 +79,27 @@ export default function LawReference() {
     }
   }, [chatMessages, isGenerating])
 
-  // Filtered laws list
-  const filteredLaws = laws.filter((l) => {
-    const q = searchLaw.trim().toLowerCase()
-    const matchesAct =
-      selectedActFilter === 'ALL' ||
-      (selectedActFilter === 'BNS' && l.actCode === 'BNS') ||
-      (selectedActFilter === 'BSA' && l.actCode === 'BSA') ||
-      (selectedActFilter === 'POCSO' && l.actCode === 'POCSO') ||
-      (selectedActFilter === 'ARMS' && l.actCode === 'ARMS')
+  const filteredLaws = laws.filter(l =>
+    (selectedActFilter === 'ALL' || selectedActFilter === l.actCode) && matchesLaw(l, searchLaw)
+  )
 
-    if (!matchesAct) return false
-    if (!q) return true
+  function showStatute(id: string) {
+    setSelectedLawId(id)
+    setActiveTab('statute-details')
+    setViewLayout('split')
+    requestAnimationFrame(() => panel.current?.scrollIntoView({ block: 'nearest' }))
+  }
 
-    return (
-      l.section.toLowerCase().includes(q) ||
-      l.actName.toLowerCase().includes(q) ||
-      l.title.toLowerCase().includes(q) ||
-      l.description.toLowerCase().includes(q)
-    )
-  })
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get('law')
+    if (id && laws.some(l => l.id === id)) {
+      setSearchLaw('')
+      setSelectedActFilter('ALL')
+      showStatute(id)
+    }
+  }, [location.key, location.search, laws])
 
-  const handleSendMessage = async (textToSend?: string) => {
+  const handleSendMessage = async (textToSend?: string, context = activeLaw) => {
     const prompt = (textToSend || inputPrompt).trim()
     if (!prompt || isGenerating) return
 
@@ -113,8 +116,8 @@ export default function LawReference() {
     setActiveTab('ai-chat')
 
     try {
-      const statuteContext = activeLaw
-        ? `Statute: ${activeLaw.actName} (${activeLaw.actCode})\nSection: ${activeLaw.section} - ${activeLaw.title}\nOfficial Text: ${activeLaw.description}\nSentencing: ${activeLaw.punishmentGuide}\nIngredients: ${activeLaw.ingredients.join('; ')}`
+      const statuteContext = context
+        ? `Statute: ${context.actName} (${context.actCode})\nSection: ${context.section} - ${context.title}\nOfficial Text: ${context.description}\nSentencing: ${context.punishmentGuide}\nIngredients: ${context.ingredients.join('; ')}`
         : undefined
 
       const responseText = await sendLegalChatMessage(
@@ -149,7 +152,7 @@ export default function LawReference() {
     setSelectedLawId(law.id)
     setActiveTab('ai-chat')
     const prompt = `Please provide a thorough judicial analysis of ${law.section} (${law.title}) under ${law.actName}. Explain the essential legal ingredients the prosecution must prove, statutory sentencing guidelines, and relevant landmark Supreme Court precedents.`
-    handleSendMessage(prompt)
+    handleSendMessage(prompt, law)
   }
 
   const handleCopyText = (text: string, id: string) => {
@@ -173,108 +176,15 @@ export default function LawReference() {
 
   return (
     <div className="space-y-5">
-      {/* Page Header */}
-      <PageHeader
-        title="Authoritative Statutory Law Reference & AI Assistant"
-        sub="Instant legal reference for codified Indian statutes (BNS, BNSS, BSA, POCSO, Arms Act). Powered by Google Gemini AI for deep statutory ingredient analysis and judicial case inquiries."
-        actions={
-          <div className="flex items-center gap-2">
-            {/* View Mode Toggle Button */}
-            <div className="flex items-center p-1 bg-zinc-100 rounded-xl border border-black/10 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setViewLayout('split')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                  viewLayout === 'split'
-                    ? 'bg-black text-white shadow-xs'
-                    : 'text-zinc-600 hover:text-black'
-                }`}
-                title="Split View: Statute Directory & AI Assistant"
-              >
-                <Columns className="size-3.5" />
-                <span>Split View</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setViewLayout('ai-focus')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
-                  viewLayout === 'ai-focus'
-                    ? 'bg-black text-white shadow-xs'
-                    : 'text-zinc-600 hover:text-black'
-                }`}
-                title="AI Focus View: Expanded Full-Width Chatbot"
-              >
-                <Maximize2 className="size-3.5 text-[#FF5C5C]" />
-                <span>AI Focus (Full View)</span>
-              </button>
-            </div>
-
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/60 text-emerald-800 text-xs font-bold">
-              <Sparkles className="size-3 text-emerald-600 animate-pulse" />
-              <span>Gemini 2.5 Active</span>
-            </span>
-          </div>
-        }
-      />
-
-      {/* Prominent High-Visibility Hero Banner for AI Assistant */}
-      <div className="relative overflow-hidden rounded-2xl border-2 border-black/10 bg-gradient-to-r from-[#121316] via-zinc-900 to-[#1e2025] text-white p-4 sm:p-5 shadow-sm">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="size-11 sm:size-12 rounded-2xl bg-white/10 border border-white/20 grid place-items-center shrink-0 shadow-inner">
-              <Bot className="size-6 text-[#FF5C5C]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-black text-white">
-                  Mercy Judicial Legal AI Assistant
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono font-bold">
-                  ● READY FOR INQUIRY
-                </span>
-              </div>
-              <p className="text-xs text-zinc-300 mt-0.5">
-                Query Indian penal codes (BNS), evidentiary standards (BSA), and criminal procedure (BNSS) with instant precedent citations.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('ai-chat')
-                handleSendMessage('List the landmark Supreme Court principles on Section 103 BNS and circumstantial evidence.')
-              }}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/10 text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5"
-            >
-              <Zap className="size-3.5 text-amber-400" />
-              <span>Landmark Precedents</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('ai-chat')
-                handleSendMessage('Explain Section 23 BSA regarding disclosure statements and Section 27 IEA doctrine.')
-              }}
-              className="px-3.5 py-2 rounded-xl bg-[#FF5C5C] hover:bg-rose-600 text-white text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-xs"
-            >
-              <span>Examine Sec 23 BSA</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Search & Act Filter Toolbar (Only shown in Split View or when searching) */}
+      <PageHeader title="Law reference" sub="Browse statutes or ask the assistant about a section. Verify citations before relying on them." />
+      {viewLayout === 'split' && (
       <Card className="p-3.5 sm:p-4 bg-white shadow-xs space-y-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-4.5 top-1/2 size-5 -translate-y-1/2 text-zinc-500" />
           <Input
             value={searchLaw}
             onChange={(e) => setSearchLaw(e.target.value)}
-            placeholder="Search statutes, sections, or keywords (e.g. 103 BNS, Murder, 25 Arms, POCSO, Bail, Discovery 23)..."
+            aria-label="Search statutes" placeholder="Search by act, section or keyword"
             className="pl-12 pr-6 h-12 text-sm sm:text-[15px] font-semibold rounded-full border-black/10 focus:border-black"
           />
         </div>
@@ -305,7 +215,7 @@ export default function LawReference() {
             </button>
           ))}
         </div>
-      </Card>
+      </Card>)}
 
       {/* Main Grid: Responsive Split View or Full AI Focus Mode */}
       <div
@@ -325,7 +235,7 @@ export default function LawReference() {
                     Statute Directory ({filteredLaws.length} Indexed)
                   </h3>
                   <p className="text-[11px] text-zinc-500 font-medium">
-                    Click any section to analyze or load into AI assistant
+                    Choose a section to read its provisions.
                   </p>
                 </div>
                 <span className="text-[10.5px] px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-600 font-semibold">
@@ -333,7 +243,7 @@ export default function LawReference() {
                 </span>
               </div>
 
-              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1">
+              <div className="space-y-2.5 max-h-64 lg:max-h-[640px] overflow-y-auto pr-1">
                 {filteredLaws.length === 0 ? (
                   <div className="p-8 text-center text-xs text-zinc-400 space-y-2">
                     <BookOpen className="size-7 mx-auto text-zinc-300" />
@@ -351,17 +261,17 @@ export default function LawReference() {
                             ? 'border-[#FF5C5C] bg-[#FF5C5C]/5 shadow-xs ring-1 ring-[#FF5C5C]/40'
                             : 'border-black/[0.05] bg-white hover:bg-zinc-50'
                         }`}
-                        onClick={() => setSelectedLawId(law.id)}
+
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-xs text-[#FF5C5C]">
+                          <button type="button" className="flex cursor-pointer items-center gap-2 after:absolute after:inset-0" onClick={() => showStatute(law.id)}>
+                            <span className="font-extrabold text-xs text-rose-700">
                               {law.section}
                             </span>
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-100 text-zinc-700">
                               {law.actCode}
                             </span>
-                          </div>
+                          </button>
 
                           {/* Quick Consult AI Button */}
                           <button
@@ -370,7 +280,7 @@ export default function LawReference() {
                               e.stopPropagation()
                               handleAskAboutSection(law)
                             }}
-                            className="px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-[#121316] hover:text-white text-zinc-700 font-bold text-[10.5px] inline-flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
+                            className="relative px-2.5 py-1 rounded-full bg-zinc-100 hover:bg-[#121316] hover:text-white text-zinc-700 font-bold text-[10.5px] inline-flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
                             title="Ask Gemini Legal AI about this section"
                           >
                             <Sparkles className="size-3 text-[#FF5C5C]" />
@@ -395,10 +305,10 @@ export default function LawReference() {
         )}
 
         {/* Right Column: AI Chatbot & Statutory Details (Made Primary & Highly Visible) */}
-        <div className="space-y-4">
+        <div ref={panel} className="min-w-0 space-y-4">
           {/* Navigation Tabs (AI Chatbot vs Official Statutory Text) */}
           <div className="flex flex-wrap items-center justify-between bg-white p-2 rounded-2xl border border-black/[0.06] shadow-xs gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setActiveTab('ai-chat')}
@@ -409,7 +319,7 @@ export default function LawReference() {
                 }`}
               >
                 <Bot className="size-4 text-[#FF5C5C]" />
-                <span>Gemini Judicial AI Assistant</span>
+                <span>Ask AI</span>
                 <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
               </button>
 
@@ -423,7 +333,7 @@ export default function LawReference() {
                 }`}
               >
                 <BookOpen className="size-4 text-amber-600" />
-                <span>Statute Provisions ({activeLaw.section})</span>
+                <span>{activeLaw.section}</span>
               </button>
             </div>
 
@@ -597,7 +507,7 @@ export default function LawReference() {
           {/* TAB 2: OFFICIAL STATUTE DETAILS & LEGAL INGREDIENTS */}
           {activeTab === 'statute-details' && (
             <Card className="bg-white p-6 space-y-5 shadow-xs">
-              <div className="flex items-center justify-between pb-3 border-b border-black/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-black/[0.06]">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#FF5C5C]">
                     {activeLaw.actName}

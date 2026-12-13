@@ -122,7 +122,7 @@ export default function ComprehensiveCaseIntakeModal({
       )
       toast(`Auto-populated case details from eCourts CIS (${data.cnr})!`, 'ok')
     } catch (e) {
-      toast('Failed to query eCourts CIS API', 'error')
+      toast('Failed to query eCourts CIS API', 'bad')
     } finally {
       setIsFetchingEcourtCnr(false)
     }

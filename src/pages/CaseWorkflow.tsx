@@ -988,7 +988,7 @@ export default function CaseWorkflow() {
   const handleFetchEcourtDocket = async (customCnr?: string) => {
     const targetCnr = (customCnr || cnrLookupInput).trim()
     if (!targetCnr) {
-      toast('Please enter a valid 16-character CNR number', 'error')
+      toast('Please enter a valid 16-character CNR number', 'bad')
       return
     }
     setIsFetchingCnr(true)
@@ -1003,7 +1003,7 @@ export default function CaseWorkflow() {
         'ok'
       )
     } catch (e) {
-      toast('Failed to fetch eCourts docket', 'error')
+      toast('Failed to fetch eCourts docket', 'bad')
     } finally {
       setIsFetchingCnr(false)
     }
@@ -1760,7 +1760,7 @@ export default function CaseWorkflow() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-[#121316] pb-24">
+    <div className="min-h-screen max-sm:[overflow-wrap:anywhere] max-sm:[&_button]:whitespace-normal bg-[#F8F9FA] text-[#121316] pb-24">
       {/* Top Judicial Banner */}
       <div className="bg-white border-b border-black/[0.08] sticky top-0 z-30 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
@@ -5151,7 +5151,7 @@ export default function CaseWorkflow() {
         {/* =================================================================== */}
         {showJudgmentDraftStudio && (
           <Modal
-            isOpen={showJudgmentDraftStudio}
+            open={showJudgmentDraftStudio}
             onClose={() => setShowJudgmentDraftStudio(false)}
             title="NyayaDesk Judicial Judgment Draft Studio"
             size="xl"
@@ -5277,7 +5277,7 @@ export default function CaseWorkflow() {
                     <div className="pt-2 text-[11px] font-mono font-bold text-zinc-800 flex items-center justify-center gap-4">
                       <span>CNR NO: {caseNumber}</span>
                       <span>&bull;</span>
-                      <span>CASE REGISTRATION: {caseNumberSequence}</span>
+                      <span>CASE REGISTRATION: {ecourtCaseData?.caseNumber || caseNumber}</span>
                       <span>&bull;</span>
                       <span>SESSIONS TRIAL NO. {firNumber ? `ST/${firNumber}/2026` : 'ST/148/2026'}</span>
                     </div>
@@ -5332,7 +5332,7 @@ export default function CaseWorkflow() {
                       1. Brief Facts and Procedural History
                     </h4>
                     <p className="indent-6 text-justify">
-                      [1] The case of the prosecution originates from FIR No. <strong>{firNumber}</strong> registered at Police Station <strong>{policeStation}</strong> upon the complaint of {firComplainantName || 'the complainant'}. The incident occurred on {incidentDate || '2026-03-12'} at approximately {incidentTime || '22:15 hrs'} at {incidentPlace || 'Industrial Area'}.
+                      [1] The case of the prosecution originates from FIR No. <strong>{firNumber}</strong> registered at Police Station <strong>{policeStation}</strong> upon the complaint of {firComplainantName || 'the complainant'}. The incident occurred on {incidentDate || '2026-03-12'} at {incidentPlace || 'Industrial Area'}.
                     </p>
                     <p className="indent-6 text-justify">
                       [2] Following spot inspection by the Investigating Officer, seizure panchnama was drawn, and upon completion of investigation, final report under Section 173 BNSS was submitted. The matter was committed to the Court of Session for trial. The accused person(s) pleaded not guilty to the charges and claimed trial.
@@ -5553,7 +5553,7 @@ export default function CaseWorkflow() {
         {/* =================================================================== */}
         {isEcourtDocketModalOpen && ecourtCaseData && (
           <Modal
-            isOpen={isEcourtDocketModalOpen}
+            open={isEcourtDocketModalOpen}
             onClose={() => setIsEcourtDocketModalOpen(false)}
             title="eCourts National Judicial Registry · Certified Docket View"
             size="lg"

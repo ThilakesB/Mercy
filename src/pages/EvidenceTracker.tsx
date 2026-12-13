@@ -47,7 +47,7 @@ type Jump = (caseId: string, eventIdx: number) => void
 
 function Stat({ label, value, bad }: { label: string; value: number; bad?: boolean }) {
   return (
-    <Card line className={cn('p-4', bad && 'border-[#451f24] bg-bad-bg/60')}>
+    <Card className={cn('p-4', bad && 'border-[#451f24] bg-bad-bg/60')}>
       <div className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className={cn('mt-2 font-serif text-3xl font-semibold tabular-nums', bad ? 'text-bad' : 'text-foreground')}>
         {value}
@@ -231,7 +231,7 @@ export function Conflicts({ cs }: { cs: CaseRec[] }) {
   }
 
   return (
-    <Card line className="border-border">
+    <Card className="border-border">
       <CardHeader
         title="Detected Record Contradictions"
         sub="Textual inconsistencies between witness statements and forensic exhibits."

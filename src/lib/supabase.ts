@@ -17,27 +17,27 @@ export function getSupabaseConfig(): SupabaseConfig {
   }
 }
 
-let clientInstance: SupabaseClient | null = null
+export let supabase: SupabaseClient | null = null
 
 export function initSupabase(): SupabaseClient | null {
   const { url, key } = getSupabaseConfig()
   if (url && key && url.startsWith('http')) {
     try {
-      clientInstance = createClient(url, key, {
+      supabase = createClient(url, key, {
         auth: {
           persistSession: true,
           autoRefreshToken: true,
           detectSessionInUrl: true,
         },
       })
-      return clientInstance
+      return supabase
     } catch (e) {
       console.warn('Failed to initialize Supabase client:', e)
-      clientInstance = null
+      supabase = null
       return null
     }
   }
-  clientInstance = null
+  supabase = null
   return null
 }
 
@@ -61,18 +61,8 @@ export function isSupabaseConfigured(): boolean {
 initSupabase()
 
 export function getSupabase(): SupabaseClient | null {
-  if (!clientInstance) {
+  if (!supabase) {
     initSupabase()
   }
-  return clientInstance
+  return supabase
 }
-
-// Proxied client so existing code like `supabase.from(...)` works seamlessly
-export const supabase: SupabaseClient | null = new Proxy({} as SupabaseClient, {
-  get(_target, prop) {
-    const client = getSupabase()
-    if (!client) return undefined
-    const val = (client as any)[prop]
-    return typeof val === 'function' ? val.bind(client) : val
-  },
-})

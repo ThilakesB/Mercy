@@ -210,10 +210,10 @@ export default function Settings() {
       if (res.connected) {
         toast(`Supabase Cloud Database Connected! Latency: ${res.latencyMs}ms`, 'ok')
       } else {
-        toast(`Database check failed: ${res.error || 'Check network connection'}`, 'error')
+        toast(`Database check failed: ${res.error || 'Check network connection'}`, 'bad')
       }
     } catch (e: any) {
-      toast(`Connection error: ${e?.message || e}`, 'error')
+      toast(`Connection error: ${e?.message || e}`, 'bad')
     } finally {
       setIsTestingDb(false)
     }
@@ -234,10 +234,10 @@ export default function Settings() {
       if (res.success || total > 0) {
         toast(`Successfully pushed ${total} records to Supabase Cloud Database!`, 'ok')
       } else {
-        toast(`Push encountered errors: ${res.errors.join('; ')}`, 'error')
+        toast(`Push encountered errors: ${res.errors.join('; ')}`, 'bad')
       }
     } catch (e: any) {
-      toast(`Push failed: ${e?.message || e}`, 'error')
+      toast(`Push failed: ${e?.message || e}`, 'bad')
     } finally {
       setIsPushingDb(false)
     }
@@ -249,7 +249,7 @@ export default function Settings() {
       await judicialStore.syncFromSupabase()
       toast('Court dockets pulled & synchronized from Supabase Cloud Database!', 'ok')
     } catch (e: any) {
-      toast(`Sync error: ${e?.message || e}`, 'error')
+      toast(`Sync error: ${e?.message || e}`, 'bad')
     } finally {
       setIsSyncingDb(false)
     }
